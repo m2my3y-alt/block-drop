@@ -4,6 +4,8 @@
 
 **떨어지는 블록을 쌓아 줄을 가득 채우면 사라지는 파스텔 톤 퍼즐 게임**
 
+### [▶ 지금 바로 플레이하기](https://m2my3y-alt.github.io/block-drop/)
+
 <img src="docs/demo.gif" width="260" alt="Block Drop 플레이 화면" />
 
 <sub>▲ 자동 플레이로 녹화한 실제 게임 화면</sub>
