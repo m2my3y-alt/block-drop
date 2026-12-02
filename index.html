@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Block Drop</title>
+<style>
+  :root {
+    --bg: #fdf6f0;
+    --panel: #ffffff;
+    --ink: #4a4060;
+    --muted: #9a90b0;
+    --grid: #f1e9f7;
+    --accent: #ff8fab;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 20% 10%, #ffe3ec, transparent 40%),
+                radial-gradient(circle at 80% 90%, #dff3ff, transparent 40%), var(--bg);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    color: var(--ink);
+    user-select: none;
+  }
+  .wrap { display: flex; gap: 20px; padding: 16px; align-items: flex-start; }
+  .board {
+    background: var(--panel); border-radius: 20px; padding: 10px;
+    box-shadow: 0 10px 30px rgba(120, 90, 160, .15);
+    position: relative;
+  }
+  canvas { display: block; border-radius: 12px; }
+  .side { display: flex; flex-direction: column; gap: 14px; width: 150px; }
+  .card {
+    background: var(--panel); border-radius: 16px; padding: 12px 14px;
+    box-shadow: 0 6px 18px rgba(120, 90, 160, .12);
+  }
+  h1 { font-size: 22px; margin: 0; letter-spacing: -0.5px; }
+  h1 span { color: var(--accent); }
+  .label { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .value { font-size: 22px; font-weight: 700; }
+  .keys { font-size: 12px; line-height: 1.7; color: var(--muted); }
+  .keys b { color: var(--ink); }
+  .overlay {
+    position: absolute; inset: 10px; border-radius: 12px;
+    background: rgba(255, 255, 255, .88);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; text-align: center;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h2 { margin: 0; font-size: 26px; }
+  button {
+    border: 0; border-radius: 999px; padding: 10px 22px;
+    background: var(--accent); color: #fff; font-size: 15px; font-weight: 700;
+    cursor: pointer; font-family: inherit;
+    box-shadow: 0 4px 12px rgba(255, 143, 171, .4);
+  }
+  .touch { display: none; gap: 8px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+  .touch button { padding: 14px 18px; font-size: 18px; background: #b8a9ff; box-shadow: none; }
+  @media (max-width: 560px) {
+    .wrap { flex-direction: column; align-items: center; gap: 12px; }
+    .side { width: 100%; max-width: 320px; flex-direction: row; flex-wrap: wrap; }
+    .side .card { flex: 1 1 40%; }
+    .keys-card { display: none; }
+    .touch { display: flex; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="board">
+      <canvas id="game" width="300" height="600"></canvas>
+      <div class="overlay" id="overlay">
+        <h2>Block <span style="color:var(--accent)">Drop</span></h2>
+        <div id="overlayMsg" style="color:var(--muted)">줄을 가득 채우면 사라져요!</div>
+        <button id="startBtn">시작하기</button>
+      </div>
+    </div>
+    <div class="touch">
+      <button data-act="left">◀</button>
+      <button data-act="rotate">⟳</button>
+      <button data-act="right">▶</button>
+      <button data-act="down">▼</button>
+      <button data-act="drop">⤓</button>
+    </div>
+  </div>
+  <div class="side">
+    <div class="card"><h1>Block <span>Drop</span></h1></div>
+    <div class="card"><div class="label">다음 블록</div><canvas id="next" width="120" height="80"></canvas></div>
+    <div class="card"><div class="label">점수</div><div class="value" id="score">0</div></div>
+    <div class="card"><div class="label">줄</div><div class="value" id="lines">0</div></div>
+    <div class="card"><div class="label">레벨</div><div class="value" id="level">1</div></div>
+    <div class="card keys-card"><div class="keys">
+      <b>← →</b> 이동<br><b>↑</b> 회전<br><b>↓</b> 천천히 내리기<br><b>Space</b> 바로 떨어뜨리기<br><b>P</b> 일시정지
+    </div></div>
+  </div>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, SIZE = 30;
+const cvs = document.getElementById('game'), ctx = cvs.getContext('2d');
+const nextCvs = document.getElementById('next'), nctx = nextCvs.getContext('2d');
+
+// 파스텔 색상의 7가지 블록
+const SHAPES = [
+  { c: '#8ed9f6', m: [[1,1,1,1]] },
+  { c: '#ffd36e', m: [[1,1],[1,1]] },
+  { c: '#c7a4ff', m: [[0,1,0],[1,1,1]] },
+  { c: '#9be7a8', m: [[0,1,1],[1,1,0]] },
+  { c: '#ff9aa8', m: [[1,1,0],[0,1,1]] },
+  { c: '#8fb3ff', m: [[1,0,0],[1,1,1]] },
+  { c: '#ffb38a', m: [[0,0,1],[1,1,1]] },
+];
+
+let board, cur, next, score, lines, level, dropTimer, dropInterval, running, paused, lastTime, bag = [];
+
+function newBoard() { return Array.from({ length: ROWS }, () => Array(COLS).fill(null)); }
+
+function randomPiece() {
+  if (!bag.length) bag = [0,1,2,3,4,5,6].sort(() => Math.random() - .5);
+  const s = SHAPES[bag.pop()];
+  return { m: s.m.map(r => [...r]), c: s.c, x: 0, y: 0 };
+}
+
+function spawn() {
+  cur = next || randomPiece();
+  next = randomPiece();
+  cur.x = Math.floor((COLS - cur.m[0].length) / 2);
+  cur.y = -1;
+  if (collide(cur.m, cur.x, cur.y + 1)) gameOver();
+  drawNext();
+}
+
+function collide(m, x, y) {
+  for (let r = 0; r < m.length; r++)
+    for (let c = 0; c < m[r].length; c++) {
+      if (!m[r][c]) continue;
+      const nx = x + c, ny = y + r;
+      if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+      if (ny >= 0 && board[ny][nx]) return true;
+    }
+  return false;
+}
+
+function rotate(m) { return m[0].map((_, i) => m.map(r => r[i]).reverse()); }
+
+function tryRotate() {
+  const r = rotate(cur.m);
+  for (const k of [0, -1, 1, -2, 2]) {
+    if (!collide(r, cur.x + k, cur.y)) { cur.m = r; cur.x += k; return; }
+  }
+}
+
+function move(dx) { if (!collide(cur.m, cur.x + dx, cur.y)) cur.x += dx; }
+
+function softDrop() {
+  if (!collide(cur.m, cur.x, cur.y + 1)) { cur.y++; score += 1; }
+  else lock();
+  dropTimer = 0;
+}
+
+function hardDrop() {
+  let d = 0;
+  while (!collide(cur.m, cur.x, cur.y + 1)) { cur.y++; d++; }
+  score += d * 2;
+  lock();
+}
+
+function lock() {
+  for (let r = 0; r < cur.m.length; r++)
+    for (let c = 0; c < cur.m[r].length; c++) {
+      if (!cur.m[r][c]) continue;
+      if (cur.y + r < 0) return gameOver();
+      board[cur.y + r][cur.x + c] = cur.c;
+    }
+  clearLines();
+  spawn();
+  updateHUD();
+}
+
+function clearLines() {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (board[r].every(Boolean)) {
+      board.splice(r, 1);
+      board.unshift(Array(COLS).fill(null));
+      cleared++; r++;
+    }
+  }
+  if (cleared) {
+    score += [0, 100, 300, 500, 800][cleared] * level;
+    lines += cleared;
+    level = Math.floor(lines / 10) + 1;
+    dropInterval = Math.max(90, 800 - (level - 1) * 70);
+  }
+}
+
+function ghostY() {
+  let y = cur.y;
+  while (!collide(cur.m, cur.x, y + 1)) y++;
+  return y;
+}
+
+function cell(g, x, y, color, s, alpha = 1) {
+  g.globalAlpha = alpha;
+  g.fillStyle = color;
+  const p = 2, r = 6;
+  g.beginPath();
+  g.roundRect(x * s + p, y * s + p, s - p * 2, s - p * 2, r);
+  g.fill();
+  g.fillStyle = 'rgba(255,255,255,.45)';
+  g.beginPath();
+  g.roundRect(x * s + p + 4, y * s + p + 4, s / 3, s / 6, 3);
+  g.fill();
+  g.globalAlpha = 1;
+}
+
+function draw() {
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, cvs.width, cvs.height);
+  ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--grid');
+  for (let y = 0; y < ROWS; y++)
+    for (let x = 0; x < COLS; x++)
+      if ((x + y) % 2) ctx.fillRect(x * SIZE, y * SIZE, SIZE, SIZE);
+  board.forEach((row, y) => row.forEach((c, x) => c && cell(ctx, x, y, c, SIZE)));
+  if (cur) {
+    const gy = ghostY();
+    cur.m.forEach((row, r) => row.forEach((v, c) => v && cell(ctx, cur.x + c, gy + r, cur.c, SIZE, .25)));
+    cur.m.forEach((row, r) => row.forEach((v, c) => v && cur.y + r >= 0 && cell(ctx, cur.x + c, cur.y + r, cur.c, SIZE)));
+  }
+}
+
+function drawNext() {
+  nctx.clearRect(0, 0, nextCvs.width, nextCvs.height);
+  const s = 22, m = next.m;
+  const ox = (nextCvs.width / s - m[0].length) / 2, oy = (nextCvs.height / s - m.length) / 2;
+  m.forEach((row, r) => row.forEach((v, c) => v && cell(nctx, ox + c, oy + r, next.c, s)));
+}
+
+function updateHUD() {
+  document.getElementById('score').textContent = score.toLocaleString();
+  document.getElementById('lines').textContent = lines;
+  document.getElementById('level').textContent = level;
+}
+
+const overlay = document.getElementById('overlay');
+function showOverlay(title, msg, btn) {
+  overlay.querySelector('h2').innerHTML = title;
+  document.getElementById('overlayMsg').textContent = msg;
+  document.getElementById('startBtn').textContent = btn;
+  overlay.classList.remove('hidden');
+}
+
+function start() {
+  board = newBoard(); score = 0; lines = 0; level = 1;
+  dropInterval = 800; dropTimer = 0; next = null; bag = [];
+  running = true; paused = false;
+  overlay.classList.add('hidden');
+  spawn(); updateHUD();
+  lastTime = performance.now();
+  requestAnimationFrame(loop);
+}
+
+function gameOver() {
+  running = false;
+  showOverlay('게임 오버 😢', `점수 ${score.toLocaleString()}점 · ${lines}줄`, '다시 하기');
+}
+
+function togglePause() {
+  if (!running) return;
+  paused = !paused;
+  if (paused) showOverlay('일시정지', 'P를 누르면 계속해요', '계속하기');
+  else { overlay.classList.add('hidden'); lastTime = performance.now(); requestAnimationFrame(loop); }
+}
+
+function loop(t) {
+  if (!running || paused) return;
+  dropTimer += t - lastTime; lastTime = t;
+  if (dropTimer > dropInterval) softDropAuto();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function softDropAuto() {
+  if (!collide(cur.m, cur.x, cur.y + 1)) cur.y++;
+  else lock();
+  dropTimer = 0;
+}
+
+function act(a) {
+  if (!running || paused) return;
+  if (a === 'left') move(-1);
+  if (a === 'right') move(1);
+  if (a === 'rotate') tryRotate();
+  if (a === 'down') softDrop();
+  if (a === 'drop') hardDrop();
+  updateHUD(); draw();
+}
+
+document.addEventListener('keydown', e => {
+  const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'rotate', ArrowDown: 'down', ' ': 'drop' };
+  if (map[e.key]) { e.preventDefault(); act(map[e.key]); }
+  if (e.key === 'p' || e.key === 'P') togglePause();
+  if (e.key === 'Enter' && !overlay.classList.contains('hidden')) document.getElementById('startBtn').click();
+});
+
+document.getElementById('startBtn').addEventListener('click', () => {
+  if (running && paused) togglePause(); else start();
+});
+document.querySelectorAll('.touch button').forEach(b =>
+  b.addEventListener('click', () => act(b.dataset.act)));
+
+board = newBoard(); draw();
+</script>
+</body>
+</html>
